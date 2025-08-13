@@ -1,0 +1,318 @@
+import nltk
+import spacy
+from textblob import TextBlob
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+import numpy as np
+import re
+from collections import Counter
+import time
+import json
+
+class NLPEngineTest:
+    def __init__(self):
+        """Initialize the NLP testing suite"""
+        self.test_texts = [
+            "The quick brown fox jumps over the lazy dog.",
+            "I love this product! It's amazing and works perfectly.",
+            "This is terrible. I hate it so much. Worst purchase ever.",
+            "The weather is nice today. I think I'll go for a walk.",
+            "Machine learning and artificial intelligence are revolutionizing technology.",
+            "Please call me at 555-123-4567 or email john.doe@example.com",
+            "The meeting is scheduled for January 15th, 2024 at 3:30 PM."
+        ]
+        
+        self.results = {}
+        self.setup_nltk()
+        self.setup_spacy()
+    
+    def setup_nltk(self):
+        """Download required NLTK data"""
+        try:
+            nltk.data.find('tokenizers/punkt')
+        except LookupError:
+            nltk.download('punkt')
+        
+        try:
+            nltk.data.find('corpora/stopwords')
+        except LookupError:
+            nltk.download('stopwords')
+        
+        try:
+            nltk.data.find('taggers/averaged_perceptron_tagger')
+        except LookupError:
+            nltk.download('averaged_perceptron_tagger')
+        
+        try:
+            nltk.data.find('corpora/wordnet')
+        except LookupError:
+            nltk.download('wordnet')
+    
+    def setup_spacy(self):
+        """Setup spaCy model"""
+        try:
+            self.nlp = spacy.load("en_core_web_sm")
+        except OSError:
+            print("spaCy English model not found. Install with: python -m spacy download en_core_web_sm")
+            self.nlp = None
+    
+    def test_tokenization(self, text):
+        """Test tokenization capabilities"""
+        results = {}
+        
+        # NLTK tokenization
+        nltk_tokens = nltk.word_tokenize(text)
+        results['nltk_tokens'] = nltk_tokens
+        
+        # TextBlob tokenization
+        blob = TextBlob(text)
+        textblob_tokens = blob.words
+        results['textblob_tokens'] = list(textblob_tokens)
+        
+        # spaCy tokenization
+        if self.nlp:
+            doc = self.nlp(text)
+            spacy_tokens = [token.text for token in doc]
+            results['spacy_tokens'] = spacy_tokens
+        
+        # Simple regex tokenization
+        regex_tokens = re.findall(r'\b\w+\b', text.lower())
+        results['regex_tokens'] = regex_tokens
+        
+        return results
+    
+    def test_pos_tagging(self, text):
+        """Test part-of-speech tagging"""
+        results = {}
+        
+        # NLTK POS tagging
+        nltk_tokens = nltk.word_tokenize(text)
+        nltk_pos = nltk.pos_tag(nltk_tokens)
+        results['nltk_pos'] = nltk_pos
+        
+        # TextBlob POS tagging
+        blob = TextBlob(text)
+        textblob_pos = [(word, tag) for word, tag in blob.tags]
+        results['textblob_pos'] = textblob_pos
+        
+        # spaCy POS tagging
+        if self.nlp:
+            doc = self.nlp(text)
+            spacy_pos = [(token.text, token.pos_) for token in doc]
+            results['spacy_pos'] = spacy_pos
+        
+        return results
+    
+    def test_named_entity_recognition(self, text):
+        """Test named entity recognition"""
+        results = {}
+        
+        # spaCy NER
+        if self.nlp:
+            doc = self.nlp(text)
+            spacy_entities = [(ent.text, ent.label_) for ent in doc.ents]
+            results['spacy_entities'] = spacy_entities
+        
+        # Simple regex-based entity extraction
+        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b'
+        phone_pattern = r'\b\d{3}-\d{3}-\d{4}\b'
+        date_pattern = r'\b\w+ \d{1,2}(?:st|nd|rd|th)?, \d{4}\b'
+        
+        emails = re.findall(email_pattern, text)
+        phones = re.findall(phone_pattern, text)
+        dates = re.findall(date_pattern, text)
+        
+        results['regex_entities'] = {
+            'emails': emails,
+            'phones': phones,
+            'dates': dates
+        }
+        
+        return results
+    
+    def test_sentiment_analysis(self, text):
+        """Test sentiment analysis"""
+        results = {}
+        
+        # TextBlob sentiment
+        blob = TextBlob(text)
+        results['textblob_sentiment'] = {
+            'polarity': blob.sentiment.polarity,
+            'subjectivity': blob.sentiment.subjectivity
+        }
+        
+        # Simple rule-based sentiment
+        positive_words = ['good', 'great', 'excellent', 'amazing', 'love', 'perfect', 'wonderful']
+        negative_words = ['bad', 'terrible', 'awful', 'hate', 'horrible', 'worst', 'disappointing']
+        
+        words = text.lower().split()
+        positive_count = sum(1 for word in words if word in positive_words)
+        negative_count = sum(1 for word in words if word in negative_words)
+        
+        if positive_count > negative_count:
+            sentiment = 'positive'
+        elif negative_count > positive_count:
+            sentiment = 'negative'
+        else:
+            sentiment = 'neutral'
+        
+        results['rule_based_sentiment'] = {
+            'sentiment': sentiment,
+            'positive_count': positive_count,
+            'negative_count': negative_count
+        }
+        
+        return results
+    
+    def test_text_similarity(self, text1, text2):
+        """Test text similarity measures"""
+        results = {}
+        
+        # TF-IDF cosine similarity
+        vectorizer = TfidfVectorizer()
+        tfidf_matrix = vectorizer.fit_transform([text1, text2])
+        cosine_sim = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0]
+        results['tfidf_cosine_similarity'] = cosine_sim
+        
+        # Jaccard similarity
+        words1 = set(text1.lower().split())
+        words2 = set(text2.lower().split())
+        intersection = words1.intersection(words2)
+        union = words1.union(words2)
+        jaccard_sim = len(intersection) / len(union) if union else 0
+        results['jaccard_similarity'] = jaccard_sim
+        
+        return results
+    
+    def test_text_statistics(self, text):
+        """Test basic text statistics"""
+        results = {}
+        
+        # Basic counts
+        results['character_count'] = len(text)
+        results['word_count'] = len(text.split())
+        results['sentence_count'] = len(nltk.sent_tokenize(text))
+        results['paragraph_count'] = len(text.split('\n\n'))
+        
+        # Average lengths
+        words = text.split()
+        if words:
+            results['avg_word_length'] = sum(len(word) for word in words) / len(words)
+        
+        sentences = nltk.sent_tokenize(text)
+        if sentences:
+            results['avg_sentence_length'] = sum(len(sent.split()) for sent in sentences) / len(sentences)
+        
+        # Vocabulary richness
+        word_freq = Counter(words)
+        results['unique_words'] = len(word_freq)
+        results['vocabulary_richness'] = len(word_freq) / len(words) if words else 0
+        
+        return results
+    
+    def run_comprehensive_test(self):
+        """Run comprehensive NLP tests"""
+        print("=== NLP Engine Testing Suite ===\n")
+        
+        for i, text in enumerate(self.test_texts, 1):
+            print(f"Test {i}: {text[:50]}...")
+            start_time = time.time()
+            
+            test_result = {
+                'text': text,
+                'tokenization': self.test_tokenization(text),
+                'pos_tagging': self.test_pos_tagging(text),
+                'named_entities': self.test_named_entity_recognition(text),
+                'sentiment': self.test_sentiment_analysis(text),
+                'statistics': self.test_text_statistics(text)
+            }
+            
+            end_time = time.time()
+            test_result['processing_time'] = end_time - start_time
+            
+            self.results[f'test_{i}'] = test_result
+            print(f"Processing time: {test_result['processing_time']:.3f} seconds\n")
+        
+        # Test similarity between first two texts
+        print("Testing text similarity...")
+        similarity_result = self.test_text_similarity(self.test_texts[0], self.test_texts[1])
+        self.results['similarity_test'] = similarity_result
+        
+        return self.results
+    
+    def display_results(self):
+        """Display formatted test results"""
+        print("\n=== DETAILED TEST RESULTS ===\n")
+        
+        for test_key, test_data in self.results.items():
+            if test_key == 'similarity_test':
+                print(f"Text Similarity Results:")
+                print(f"  TF-IDF Cosine Similarity: {test_data['tfidf_cosine_similarity']:.4f}")
+                print(f"  Jaccard Similarity: {test_data['jaccard_similarity']:.4f}")
+                print()
+                continue
+            
+            print(f"Test: {test_data['text']}")
+            print(f"Processing Time: {test_data['processing_time']:.3f}s")
+            
+            # Tokenization
+            print("Tokenization:")
+            print(f"  NLTK tokens: {len(test_data['tokenization']['nltk_tokens'])}")
+            print(f"  TextBlob tokens: {len(test_data['tokenization']['textblob_tokens'])}")
+            if 'spacy_tokens' in test_data['tokenization']:
+                print(f"  spaCy tokens: {len(test_data['tokenization']['spacy_tokens'])}")
+            
+            # POS tagging
+            print("POS Tagging:")
+            print(f"  NLTK POS tags: {test_data['pos_tagging']['nltk_pos'][:3]}...")
+            
+            # Named entities
+            print("Named Entities:")
+            if 'spacy_entities' in test_data['named_entities']:
+                print(f"  spaCy entities: {test_data['named_entities']['spacy_entities']}")
+            regex_entities = test_data['named_entities']['regex_entities']
+            if any(regex_entities.values()):
+                print(f"  Regex entities: {regex_entities}")
+            
+            # Sentiment
+            print("Sentiment Analysis:")
+            tb_sentiment = test_data['sentiment']['textblob_sentiment']
+            print(f"  TextBlob: polarity={tb_sentiment['polarity']:.2f}, subjectivity={tb_sentiment['subjectivity']:.2f}")
+            rb_sentiment = test_data['sentiment']['rule_based_sentiment']
+            print(f"  Rule-based: {rb_sentiment['sentiment']}")
+            
+            # Statistics
+            stats = test_data['statistics']
+            print("Text Statistics:")
+            print(f"  Words: {stats['word_count']}, Sentences: {stats['sentence_count']}")
+            print(f"  Avg word length: {stats.get('avg_word_length', 0):.2f}")
+            print(f"  Vocabulary richness: {stats.get('vocabulary_richness', 0):.2f}")
+            
+            print("-" * 50)
+    
+    def save_results(self, filename='nlp_test_results.json'):
+        """Save results to JSON file"""
+        with open(filename, 'w') as f:
+            json.dump(self.results, f, indent=2, default=str)
+        print(f"Results saved to {filename}")
+
+def main():
+    """Main function to run the NLP testing suite"""
+    tester = NLPEngineTest()
+    
+    print("Starting NLP Engine tests...")
+    results = tester.run_comprehensive_test()
+    
+    # Display results
+    tester.display_results()
+    
+    # Save results
+    tester.save_results()
+    
+    print("\n=== SUMMARY ===")
+    print(f"Total tests run: {len(tester.test_texts)}")
+    print(f"Average processing time: {np.mean([r['processing_time'] for r in results.values() if 'processing_time' in r]):.3f}s")
+    print("NLP Engine testing completed successfully!")
+
+if __name__ == "__main__":
+    main()

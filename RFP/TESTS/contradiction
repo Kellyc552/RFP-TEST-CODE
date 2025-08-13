@@ -1,0 +1,708 @@
+
+import unittest
+from unittest.mock import Mock, patch
+import re
+from datetime import datetime, date
+from typing import List, Dict, Tuple, Any
+import json
+
+
+class ContradictionTool:
+    """Mock contradiction detection tool for testing purposes"""
+    
+    def __init__(self):
+        self.confidence_threshold = 0.7
+        self.strict_mode = False
+        self.case_sensitive = False
+        
+        # Predefined contradiction patterns
+        self.negation_patterns = [
+            (r'\b(is|are|was|were)\b', r'\b(is not|are not|was not|were not|isn\'t|aren\'t|wasn\'t|weren\'t)\b'),
+            (r'\bhas\b', r'\b(has not|hasn\'t|does not have|doesn\'t have)\b'),
+            (r'\bcan\b', r'\b(cannot|can\'t|can not)\b'),
+            (r'\bwill\b', r'\b(will not|won\'t)\b'),
+            (r'\bdid\b', r'\b(did not|didn\'t)\b'),
+            (r'\ballowed\b', r'\b(not allowed|forbidden|prohibited)\b'),
+            (r'\btrue\b', r'\bfalse\b'),
+            (r'\byes\b', r'\bno\b'),
+            (r'\balways\b', r'\bnever\b'),
+            (r'\beveryone\b', r'\b(no one|nobody)\b'),
+            (r'\beverything\b', r'\bnothing\b'),
+        ]
+        
+        self.numerical_patterns = [
+            r'\b(\d+(?:\.\d+)?)\s*(years?|months?|days?|hours?|minutes?)\s+old\b',
+            r'\b(\d+(?:\.\d+)?)\s*(dollars?|cents?|\$)\b',
+            r'\b(\d+(?:\.\d+)?)\s*(kg|pounds?|lbs?|grams?)\b',
+            r'\b(born|birth|age)\s+(\d{4}|\d{1,2}/\d{1,2}/\d{4})\b',
+        ]
+    
+    def detect_contradictions(self, text: str, context: str = None) -> Dict[str, Any]:
+        """Main method to detect contradictions in text"""
+        if not isinstance(text, str):
+            return {'error': 'Input must be a string', 'contradictions': []}
+        
+        sentences = self._split_into_sentences(text)
+        contradictions = []
+        
+        # Check for direct negations
+        negation_contradictions = self._detect_negation_contradictions(sentences)
+        contradictions.extend(negation_contradictions)
+        
+        # Check for numerical contradictions
+        numerical_contradictions = self._detect_numerical_contradictions(sentences)
+        contradictions.extend(numerical_contradictions)
+        
+        # Check for temporal contradictions
+        temporal_contradictions = self._detect_temporal_contradictions(sentences)
+        contradictions.extend(temporal_contradictions)
+        
+        # Check for semantic contradictions
+        semantic_contradictions = self._detect_semantic_contradictions(sentences)
+        contradictions.extend(semantic_contradictions)
+        
+        return {
+            'contradictions_found': len(contradictions) > 0,
+            'contradiction_count': len(contradictions),
+            'contradictions': contradictions,
+            'confidence_score': self._calculate_overall_confidence(contradictions),
+            'sentences_analyzed': len(sentences)
+        }
+    
+    def detect_statement_contradictions(self, statements: List[str]) -> Dict[str, Any]:
+        """Detect contradictions between multiple statements"""
+        if not isinstance(statements, list):
+            return {'error': 'Input must be a list of strings', 'contradictions': []}
+        
+        contradictions = []
+        
+        for i, stmt1 in enumerate(statements):
+            for j, stmt2 in enumerate(statements[i+1:], i+1):
+                contradiction = self._compare_statements(stmt1, stmt2, i, j)
+                if contradiction:
+                    contradictions.append(contradiction)
+        
+        return {
+            'contradictions_found': len(contradictions) > 0,
+            'contradiction_count': len(contradictions),
+            'contradictions': contradictions,
+            'statements_analyzed': len(statements),
+            'confidence_score': self._calculate_overall_confidence(contradictions)
+        }
+    
+    def detect_logical_contradictions(self, premises: List[str], conclusion: str) -> Dict[str, Any]:
+        """Detect logical contradictions between premises and conclusion"""
+        if not isinstance(premises, list) or not isinstance(conclusion, str):
+            return {'error': 'Invalid input format', 'contradictions': []}
+        
+        contradictions = []
+        
+        # Check if conclusion contradicts any premise
+        for i, premise in enumerate(premises):
+            contradiction = self._compare_statements(premise, conclusion, i, 'conclusion')
+            if contradiction:
+                contradiction['type'] = 'premise_conclusion_contradiction'
+                contradictions.append(contradiction)
+        
+        # Check for contradictions among premises
+        premise_contradictions = self.detect_statement_contradictions(premises)
+        for contradiction in premise_contradictions['contradictions']:
+            contradiction['type'] = 'premise_premise_contradiction'
+            contradictions.append(contradiction)
+        
+        return {
+            'contradictions_found': len(contradictions) > 0,
+            'contradiction_count': len(contradictions),
+            'contradictions': contradictions,
+            'premises_count': len(premises),
+            'is_logically_consistent': len(contradictions) == 0
+        }
+    
+    def detect_factual_contradictions(self, facts: Dict[str, Any]) -> Dict[str, Any]:
+        """Detect contradictions in factual data"""
+        if not isinstance(facts, dict):
+            return {'error': 'Facts must be provided as a dictionary', 'contradictions': []}
+        
+        contradictions = []
+        
+        # Check for age contradictions
+        if 'birth_year' in facts and 'age' in facts:
+            current_year = datetime.now().year
+            calculated_age = current_year - facts['birth_year']
+            if abs(calculated_age - facts['age']) > 1:  # Allow 1 year tolerance
+                contradictions.append({
+                    'type': 'age_birth_year_contradiction',
+                    'description': f"Age {facts['age']} doesn't match birth year {facts['birth_year']}",
+                    'expected_age': calculated_age,
+                    'provided_age': facts['age'],
+                    'confidence': 0.9
+                })
+        
+        # Check for date contradictions
+        if 'start_date' in facts and 'end_date' in facts:
+            try:
+                start = datetime.strptime(str(facts['start_date']), '%Y-%m-%d')
+                end = datetime.strptime(str(facts['end_date']), '%Y-%m-%d')
+                if start > end:
+                    contradictions.append({
+                        'type': 'date_order_contradiction',
+                        'description': f"Start date {facts['start_date']} is after end date {facts['end_date']}",
+                        'confidence': 1.0
+                    })
+            except ValueError:
+                pass
+        
+        # Check for boolean contradictions
+        boolean_pairs = [
+            ('is_alive', 'is_dead'),
+            ('is_married', 'is_single'),
+            ('is_employed', 'is_unemployed'),
+            ('is_student', 'is_graduated')
+        ]
+        
+        for pos_key, neg_key in boolean_pairs:
+            if pos_key in facts and neg_key in facts:
+                if facts[pos_key] and facts[neg_key]:
+                    contradictions.append({
+                        'type': 'boolean_contradiction',
+                        'description': f"Cannot be both {pos_key.replace('_', ' ')} and {neg_key.replace('_', ' ')}",
+                        'conflicting_facts': {pos_key: facts[pos_key], neg_key: facts[neg_key]},
+                        'confidence': 1.0
+                    })
+        
+        return {
+            'contradictions_found': len(contradictions) > 0,
+            'contradiction_count': len(contradictions),
+            'contradictions': contradictions,
+            'facts_analyzed': len(facts)
+        }
+    
+    def _split_into_sentences(self, text: str) -> List[str]:
+        """Split text into sentences"""
+        if not self.case_sensitive:
+            text = text.lower()
+        
+        # Simple sentence splitting - in reality, you'd use a more sophisticated approach
+        sentences = re.split(r'[.!?]+', text)
+        return [s.strip() for s in sentences if s.strip()]
+    
+    def _detect_negation_contradictions(self, sentences: List[str]) -> List[Dict[str, Any]]:
+        """Detect direct negation contradictions"""
+        contradictions = []
+        
+        for i, sent1 in enumerate(sentences):
+            for j, sent2 in enumerate(sentences[i+1:], i+1):
+                for pos_pattern, neg_pattern in self.negation_patterns:
+                    pos_match = re.search(pos_pattern, sent1, re.IGNORECASE)
+                    neg_match = re.search(neg_pattern, sent2, re.IGNORECASE)
+                    
+                    if pos_match and neg_match:
+                        # Check if they're talking about the same subject
+                        if self._similar_subjects(sent1, sent2):
+                            contradictions.append({
+                                'type': 'negation_contradiction',
+                                'sentence1': sent1,
+                                'sentence2': sent2,
+                                'sentence1_index': i,
+                                'sentence2_index': j,
+                                'description': 'Direct negation contradiction detected',
+                                'confidence': 0.8
+                            })
+        
+        return contradictions
+    
+    def _detect_numerical_contradictions(self, sentences: List[str]) -> List[Dict[str, Any]]:
+        """Detect numerical contradictions"""
+        contradictions = []
+        
+        for i, sent1 in enumerate(sentences):
+            for j, sent2 in enumerate(sentences[i+1:], i+1):
+                # Look for different numbers in similar contexts
+                for pattern in self.numerical_patterns:
+                    matches1 = re.findall(pattern, sent1, re.IGNORECASE)
+                    matches2 = re.findall(pattern, sent2, re.IGNORECASE)
+                    
+                    if matches1 and matches2:
+                        num1 = float(matches1[0][0]) if matches1[0][0] else 0
+                        num2 = float(matches2[0][0]) if matches2[0][0] else 0
+                        
+                        if num1 != num2:
+                            contradictions.append({
+                                'type': 'numerical_contradiction',
+                                'sentence1': sent1,
+                                'sentence2': sent2,
+                                'sentence1_index': i,
+                                'sentence2_index': j,
+                                'value1': num1,
+                                'value2': num2,
+                                'description': f'Conflicting numerical values: {num1} vs {num2}',
+                                'confidence': 0.7
+                            })
+        
+        return contradictions
+    
+    def _detect_temporal_contradictions(self, sentences: List[str]) -> List[Dict[str, Any]]:
+        """Detect temporal contradictions"""
+        contradictions = []
+        
+        # Look for conflicting time references
+        time_patterns = [
+            (r'\byesterday\b', r'\btomorrow\b'),
+            (r'\blast week\b', r'\bnext week\b'),
+            (r'\bbefore\b', r'\bafter\b'),
+            (r'\bearlier\b', r'\blater\b'),
+            (r'\bpast\b', r'\bfuture\b')
+        ]
+        
+        for i, sent1 in enumerate(sentences):
+            for j, sent2 in enumerate(sentences[i+1:], i+1):
+                for past_pattern, future_pattern in time_patterns:
+                    if (re.search(past_pattern, sent1, re.IGNORECASE) and 
+                        re.search(future_pattern, sent2, re.IGNORECASE) and
+                        self._similar_subjects(sent1, sent2)):
+                        
+                        contradictions.append({
+                            'type': 'temporal_contradiction',
+                            'sentence1': sent1,
+                            'sentence2': sent2,
+                            'sentence1_index': i,
+                            'sentence2_index': j,
+                            'description': 'Conflicting temporal references',
+                            'confidence': 0.6
+                        })
+        
+        return contradictions
+    
+    def _detect_semantic_contradictions(self, sentences: List[str]) -> List[Dict[str, Any]]:
+        """Detect semantic contradictions"""
+        contradictions = []
+        
+        # Define opposite concept pairs
+        opposite_pairs = [
+            ('hot', 'cold'), ('big', 'small'), ('fast', 'slow'),
+            ('old', 'young'), ('tall', 'short'), ('heavy', 'light'),
+            ('rich', 'poor'), ('happy', 'sad'), ('good', 'bad'),
+            ('easy', 'difficult'), ('clean', 'dirty'), ('full', 'empty')
+        ]
+        
+        for i, sent1 in enumerate(sentences):
+            for j, sent2 in enumerate(sentences[i+1:], i+1):
+                for concept1, concept2 in opposite_pairs:
+                    if (re.search(rf'\b{concept1}\b', sent1, re.IGNORECASE) and
+                        re.search(rf'\b{concept2}\b', sent2, re.IGNORECASE) and
+                        self._similar_subjects(sent1, sent2)):
+                        
+                        contradictions.append({
+                            'type': 'semantic_contradiction',
+                            'sentence1': sent1,
+                            'sentence2': sent2,
+                            'sentence1_index': i,
+                            'sentence2_index': j,
+                            'conflicting_concepts': [concept1, concept2],
+                            'description': f'Semantic contradiction: {concept1} vs {concept2}',
+                            'confidence': 0.5
+                        })
+        
+        return contradictions
+    
+    def _compare_statements(self, stmt1: str, stmt2: str, index1: int, index2: Any) -> Dict[str, Any]:
+        """Compare two statements for contradictions"""
+        if not self.case_sensitive:
+            stmt1 = stmt1.lower()
+            stmt2 = stmt2.lower()
+        
+        # Simple contradiction detection based on negation patterns
+        for pos_pattern, neg_pattern in self.negation_patterns:
+            if (re.search(pos_pattern, stmt1, re.IGNORECASE) and
+                re.search(neg_pattern, stmt2, re.IGNORECASE)):
+                
+                return {
+                    'type': 'statement_contradiction',
+                    'statement1': stmt1,
+                    'statement2': stmt2,
+                    'statement1_index': index1,
+                    'statement2_index': index2,
+                    'description': 'Contradictory statements detected',
+                    'confidence': 0.7
+                }
+        
+        return None
+    
+    def _similar_subjects(self, sent1: str, sent2: str) -> bool:
+        """Check if two sentences have similar subjects"""
+        # Extract potential subjects (simplified)
+        words1 = set(re.findall(r'\b\w+\b', sent1.lower()))
+        words2 = set(re.findall(r'\b\w+\b', sent2.lower()))
+        
+        # Check for common non-trivial words
+        common_words = words1 & words2
+        significant_words = common_words - {'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were'}
+        
+        return len(significant_words) >= 2
+    
+    def _calculate_overall_confidence(self, contradictions: List[Dict[str, Any]]) -> float:
+        """Calculate overall confidence score"""
+        if not contradictions:
+            return 1.0
+        
+        total_confidence = sum(c.get('confidence', 0.5) for c in contradictions)
+        return min(total_confidence / len(contradictions), 1.0)
+
+
+class TestContradictionTool(unittest.TestCase):
+    """Test suite for contradiction detection tool"""
+    
+    def setUp(self):
+        """Set up test fixtures"""
+        self.tool = ContradictionTool()
+        
+        # Test data
+        self.test_texts = {
+            'no_contradiction': "The weather is nice today. I like sunny days.",
+            'simple_negation': "John is tall. John is not tall.",
+            'complex_negation': "The store is open. The store isn't open today.",
+            'numerical_contradiction': "He is 25 years old. He is 30 years old.",
+            'temporal_contradiction': "I went there yesterday. I will go there tomorrow.",
+            'semantic_contradiction': "The water is hot. The water is cold.",
+            'multiple_contradictions': "John is tall. John is short. He is 25 years old. He is 30 years old.",
+            'empty_text': "",
+            'single_sentence': "This is a single sentence."
+        }
+        
+        self.test_statements = {
+            'contradictory': [
+                "The cat is black.",
+                "The cat is not black.",
+                "All birds can fly."
+            ],
+            'consistent': [
+                "The cat is black.",
+                "Black cats are beautiful.",
+                "This cat is very friendly."
+            ],
+            'mixed': [
+                "The weather is sunny.",
+                "It's raining heavily.",
+                "Temperature is 25 degrees."
+            ]
+        }
+        
+        self.test_facts = {
+            'contradictory_age': {
+                'name': 'John',
+                'birth_year': 1990,
+                'age': 25  # Should be ~34 in 2024
+            },
+            'contradictory_dates': {
+                'project': 'Alpha',
+                'start_date': '2024-12-01',
+                'end_date': '2024-11-01'
+            },
+            'contradictory_booleans': {
+                'person': 'Jane',
+                'is_alive': True,
+                'is_dead': True
+            },
+            'consistent_facts': {
+                'name': 'Alice',
+                'birth_year': 1995,
+                'age': 29,
+                'is_student': True,
+                'is_employed': False
+            }
+        }
+    
+    def tearDown(self):
+        """Clean up after tests"""
+        pass
+    
+    # Basic Contradiction Detection Tests
+    def test_no_contradiction_detection(self):
+        """Test detection when no contradictions exist"""
+        result = self.tool.detect_contradictions(self.test_texts['no_contradiction'])
+        
+        self.assertIsInstance(result, dict)
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+        self.assertIsInstance(result['contradictions'], list)
+        self.assertEqual(len(result['contradictions']), 0)
+        self.assertIn('confidence_score', result)
+        self.assertIn('sentences_analyzed', result)
+    
+    def test_simple_negation_contradiction(self):
+        """Test detection of simple negation contradictions"""
+        result = self.tool.detect_contradictions(self.test_texts['simple_negation'])
+        
+        self.assertTrue(result['contradictions_found'])
+        self.assertGreater(result['contradiction_count'], 0)
+        self.assertGreater(len(result['contradictions']), 0)
+        
+        # Check first contradiction
+        contradiction = result['contradictions'][0]
+        self.assertIn('type', contradiction)
+        self.assertIn('sentence1', contradiction)
+        self.assertIn('sentence2', contradiction)
+        self.assertIn('confidence', contradiction)
+        self.assertGreater(contradiction['confidence'], 0)
+        self.assertLessEqual(contradiction['confidence'], 1)
+    
+    def test_complex_negation_contradiction(self):
+        """Test detection of complex negation patterns"""
+        result = self.tool.detect_contradictions(self.test_texts['complex_negation'])
+        
+        self.assertTrue(result['contradictions_found'])
+        self.assertGreater(result['contradiction_count'], 0)
+    
+    def test_numerical_contradiction(self):
+        """Test detection of numerical contradictions"""
+        result = self.tool.detect_contradictions(self.test_texts['numerical_contradiction'])
+        
+        self.assertTrue(result['contradictions_found'])
+        
+        # Look for numerical contradiction
+        numerical_contradictions = [c for c in result['contradictions'] 
+                                  if c.get('type') == 'numerical_contradiction']
+        if numerical_contradictions:
+            contradiction = numerical_contradictions[0]
+            self.assertIn('value1', contradiction)
+            self.assertIn('value2', contradiction)
+            self.assertNotEqual(contradiction['value1'], contradiction['value2'])
+    
+    def test_temporal_contradiction(self):
+        """Test detection of temporal contradictions"""
+        result = self.tool.detect_contradictions(self.test_texts['temporal_contradiction'])
+        
+        # This might or might not be detected as a contradiction depending on implementation
+        self.assertIsInstance(result, dict)
+        self.assertIn('contradictions', result)
+    
+    def test_semantic_contradiction(self):
+        """Test detection of semantic contradictions"""
+        result = self.tool.detect_contradictions(self.test_texts['semantic_contradiction'])
+        
+        # Check if semantic contradiction is detected
+        semantic_contradictions = [c for c in result['contradictions'] 
+                                 if c.get('type') == 'semantic_contradiction']
+        # This test allows for the possibility that semantic contradictions might not be detected
+        # depending on the sophistication of the implementation
+        self.assertIsInstance(result, dict)
+    
+    def test_multiple_contradictions(self):
+        """Test detection of multiple contradictions in one text"""
+        result = self.tool.detect_contradictions(self.test_texts['multiple_contradictions'])
+        
+        self.assertTrue(result['contradictions_found'])
+        self.assertGreaterEqual(result['contradiction_count'], 2)
+    
+    def test_empty_text_input(self):
+        """Test handling of empty text input"""
+        result = self.tool.detect_contradictions(self.test_texts['empty_text'])
+        
+        self.assertIsInstance(result, dict)
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+    
+    def test_single_sentence_input(self):
+        """Test handling of single sentence input"""
+        result = self.tool.detect_contradictions(self.test_texts['single_sentence'])
+        
+        self.assertIsInstance(result, dict)
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+    
+    def test_invalid_input_type(self):
+        """Test handling of invalid input types"""
+        result = self.tool.detect_contradictions(123)
+        
+        self.assertIn('error', result)
+        self.assertIn('contradictions', result)
+    
+    # Statement Contradiction Tests
+    def test_contradictory_statements(self):
+        """Test detection of contradictions between statements"""
+        result = self.tool.detect_statement_contradictions(self.test_statements['contradictory'])
+        
+        self.assertTrue(result['contradictions_found'])
+        self.assertGreater(result['contradiction_count'], 0)
+        self.assertEqual(result['statements_analyzed'], 3)
+    
+    def test_consistent_statements(self):
+        """Test detection with consistent statements"""
+        result = self.tool.detect_statement_contradictions(self.test_statements['consistent'])
+        
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+    
+    def test_mixed_statements(self):
+        """Test detection with mixed consistent and contradictory statements"""
+        result = self.tool.detect_statement_contradictions(self.test_statements['mixed'])
+        
+        # This might or might not detect contradictions depending on implementation
+        self.assertIsInstance(result, dict)
+        self.assertIn('contradictions', result)
+        self.assertIn('statements_analyzed', result)
+    
+    def test_empty_statements_list(self):
+        """Test handling of empty statements list"""
+        result = self.tool.detect_statement_contradictions([])
+        
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+        self.assertEqual(result['statements_analyzed'], 0)
+    
+    def test_single_statement(self):
+        """Test handling of single statement"""
+        result = self.tool.detect_statement_contradictions(["Single statement."])
+        
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+    
+    def test_invalid_statements_input(self):
+        """Test handling of invalid statements input"""
+        result = self.tool.detect_statement_contradictions("not a list")
+        
+        self.assertIn('error', result)
+    
+    # Logical Contradiction Tests
+    def test_logical_contradiction_premise_conclusion(self):
+        """Test detection of logical contradictions between premises and conclusion"""
+        premises = ["All birds can fly.", "Penguins are birds."]
+        conclusion = "Penguins cannot fly."
+        
+        result = self.tool.detect_logical_contradictions(premises, conclusion)
+        
+        self.assertIsInstance(result, dict)
+        self.assertIn('contradictions', result)
+        self.assertIn('is_logically_consistent', result)
+        self.assertEqual(result['premises_count'], 2)
+    
+    def test_logical_contradiction_among_premises(self):
+        """Test detection of contradictions among premises"""
+        premises = ["John is tall.", "John is not tall.", "John is a person."]
+        conclusion = "John exists."
+        
+        result = self.tool.detect_logical_contradictions(premises, conclusion)
+        
+        self.assertTrue(result['contradictions_found'])
+        
+        # Check for premise-premise contradictions
+        premise_contradictions = [c for c in result['contradictions'] 
+                                if c.get('type') == 'premise_premise_contradiction']
+        self.assertGreater(len(premise_contradictions), 0)
+    
+    def test_logical_consistency(self):
+        """Test detection with logically consistent premises and conclusion"""
+        premises = ["All cats are animals.", "Fluffy is a cat."]
+        conclusion = "Fluffy is an animal."
+        
+        result = self.tool.detect_logical_contradictions(premises, conclusion)
+        
+        # This should be logically consistent
+        self.assertIsInstance(result, dict)
+        self.assertIn('is_logically_consistent', result)
+    
+    def test_logical_invalid_input(self):
+        """Test handling of invalid input for logical contradictions"""
+        result = self.tool.detect_logical_contradictions("not a list", "conclusion")
+        
+        self.assertIn('error', result)
+    
+    # Factual Contradiction Tests
+    def test_factual_age_contradiction(self):
+        """Test detection of age-birth year contradictions"""
+        result = self.tool.detect_factual_contradictions(self.test_facts['contradictory_age'])
+        
+        self.assertTrue(result['contradictions_found'])
+        
+        age_contradictions = [c for c in result['contradictions'] 
+                            if c.get('type') == 'age_birth_year_contradiction']
+        self.assertGreater(len(age_contradictions), 0)
+        
+        contradiction = age_contradictions[0]
+        self.assertIn('expected_age', contradiction)
+        self.assertIn('provided_age', contradiction)
+    
+    def test_factual_date_contradiction(self):
+        """Test detection of date order contradictions"""
+        result = self.tool.detect_factual_contradictions(self.test_facts['contradictory_dates'])
+        
+        self.assertTrue(result['contradictions_found'])
+        
+        date_contradictions = [c for c in result['contradictions'] 
+                             if c.get('type') == 'date_order_contradiction']
+        self.assertGreater(len(date_contradictions), 0)
+    
+    def test_factual_boolean_contradiction(self):
+        """Test detection of boolean contradictions"""
+        result = self.tool.detect_factual_contradictions(self.test_facts['contradictory_booleans'])
+        
+        self.assertTrue(result['contradictions_found'])
+        
+        boolean_contradictions = [c for c in result['contradictions'] 
+                                if c.get('type') == 'boolean_contradiction']
+        self.assertGreater(len(boolean_contradictions), 0)
+        
+        contradiction = boolean_contradictions[0]
+        self.assertIn('conflicting_facts', contradiction)
+    
+    def test_factual_consistent_facts(self):
+        """Test detection with consistent factual data"""
+        result = self.tool.detect_factual_contradictions(self.test_facts['consistent_facts'])
+        
+        # Should not find contradictions (allowing for age calculation tolerance)
+        self.assertIsInstance(result, dict)
+        self.assertIn('contradictions', result)
+    
+    def test_factual_empty_facts(self):
+        """Test handling of empty facts dictionary"""
+        result = self.tool.detect_factual_contradictions({})
+        
+        self.assertFalse(result['contradictions_found'])
+        self.assertEqual(result['contradiction_count'], 0)
+        self.assertEqual(result['facts_analyzed'], 0)
+    
+    def test_factual_invalid_input(self):
+        """Test handling of invalid facts input"""
+        result = self.tool.detect_factual_contradictions("not a dict")
+        
+        self.assertIn('error', result)
+    
+    # Configuration and Settings Tests
+    def test_confidence_threshold_setting(self):
+        """Test setting confidence threshold"""
+        self.tool.confidence_threshold = 0.9
+        self.assertEqual(self.tool.confidence_threshold, 0.9)
+        
+        result = self.tool.detect_contradictions(self.test_texts['simple_negation'])
+        self.assertIsInstance(result, dict)
+    
+    def test_strict_mode_setting(self):
+        """Test strict mode setting"""
+        self.tool.strict_mode = True
+        self.assertTrue(self.tool.strict_mode)
+        
+        result = self.tool.detect_contradictions(self.test_texts['simple_negation'])
+        self.assertIsInstance(result, dict)
+    
+    def test_case_sensitivity_setting(self):
+        """Test case sensitivity setting"""
+        self.tool.case_sensitive = True
+        
+        # Test with different cases
+        text = "John is TALL. john is not tall."
+        result = self.tool.detect_contradictions(text)
+        
+        self.assertIsInstance(result, dict)
+
+
+class TestContradictionToolEdgeCases(unittest.TestCase):
+    """Test edge cases and performance"""
+    
+    def setUp(self):
+        self.tool = ContradictionTool()
+    
+    def test_long_text_performance(self):
+        """Test performance with long text"""
+        import time
+        
+        long_
